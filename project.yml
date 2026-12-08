@@ -1,0 +1,45 @@
+name: DDoSDark
+
+options:
+  bundleIdPrefix: com.darkddos
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+    DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
+
+targets:
+  DDoSDark:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: DDoSDark
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.darkddos.ddosdark
+        PRODUCT_NAME: DDoSDark
+        INFOPLIST_FILE: Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_OPTIMIZATION_LEVEL: "-O"
+        ONLY_ACTIVE_ARCH: "NO"
+
+schemes:
+  DDoSDark:
+    build:
+      targets:
+        DDoSDark: all
+    run:
+      config: Release
+    archive:
+      config: Release

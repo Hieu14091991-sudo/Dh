@@ -1,0 +1,140 @@
+name: build-ipa
+
+# Chọn máy build ngay trên web, không cần sửa file:
+#   macos-15        -> Apple Silicon (M1), Xcode 16  [mặc định, ổn định nhất]
+#   macos-15-intel  -> Intel x86_64, 4 CPU / 14 GB   [nhanh hơn]
+#   macos-26        -> Apple Silicon, Xcode 26
+#   macos-latest    -> mới nhất GitHub đang có
+# LƯU Ý: macos-13 / macos-14 ĐÃ BỊ GITHUB GỠ -> dùng là báo lỗi
+#        "The configuration 'macos-14-arm64-us-x1' is not supported"
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Máy build (macOS runner)"
+        required: true
+        default: "macos-15"
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
+          - macos-26
+          - macos-latest
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Preflight (xem máy build)
+        run: |
+          echo "runner = ${{ inputs.runner || 'macos-15' }}"
+          sw_vers
+          uname -m
+          xcodebuild -version
+          echo "--- files ---"
+          ls -a
+
+      # Upload bằng điện thoại hay bị bung phẳng: các file .swift nằm ở gốc repo
+      # thay vì trong thư mục DDoSDark/ -> bước này tự dọn lại cho đúng.
+      - name: Normalize layout
+        run: |
+          set -e
+          shopt -s nullglob
+          if [ -d DDoSDark ] && ls DDoSDark/*.swift >/dev/null 2>&1; then
+            echo "layout OK"
+          else
+            echo "flat upload -> moving .swift into DDoSDark/"
+            mkdir -p DDoSDark/Engine
+            root_swift=(*.swift)
+            if [ ${#root_swift[@]} -gt 0 ]; then
+              mv "${root_swift[@]}" DDoSDark/
+            fi
+            if [ -d Engine ]; then
+              eng_swift=(Engine/*.swift)
+              if [ ${#eng_swift[@]} -gt 0 ]; then
+                mv "${eng_swift[@]}" DDoSDark/Engine/
+              fi
+              rmdir Engine 2>/dev/null || true
+            fi
+          fi
+          echo "--- cây file sau khi chuẩn hoá ---"
+          find DDoSDark -type f | sort
+          test -f DDoSDark/App.swift || { echo "MISSING App.swift"; exit 1; }
+          test -f Info.plist      || { echo "MISSING Info.plist"; exit 1; }
+          test -f project.yml     || { echo "MISSING project.yml"; exit 1; }
+
+      - name: Install XcodeGen
+        run: |
+          set -e
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          export HOMEBREW_NO_INSTALL_CLEANUP=1
+          export HOMEBREW_NO_ENV_HINTS=1
+          if command -v xcodegen >/dev/null 2>&1; then
+            echo "xcodegen đã có sẵn"
+          else
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project DDoSDark.xcodeproj \
+            -scheme DDoSDark \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build 2>&1 | tee xcodebuild.log
+
+      - name: Package IPA
+        run: |
+          set -e
+          APP="build/Build/Products/Release-iphoneos/DDoSDark.app"
+          if [ ! -d "$APP" ]; then
+            echo "APP_NOT_FOUND - liệt kê sản phẩm:"
+            find build/Build/Products -maxdepth 2 -name "*.app" || true
+            exit 1
+          fi
+          rm -rf Payload ddos-Dark.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry ddos-Dark.ipa Payload
+          rm -rf Payload
+          ls -lh ddos-Dark.ipa
+          unzip -l ddos-Dark.ipa | head -20
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ddos-Dark-ipa
+          path: ddos-Dark.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build log (chỉ khi lỗi)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7
